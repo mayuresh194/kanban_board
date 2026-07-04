@@ -1,0 +1,284 @@
+/* ==========================================================================
+   app.css  —  all styling for the Kanban board.
+
+   Theming works through CSS variables defined twice:
+     :root[data-theme="dark"]  -> dark pastel palette
+     :root[data-theme="light"] -> light pastel palette
+   Toggling the theme is just swapping the data-theme attribute on <html>
+   (see app.js). Everything else reads from these variables, so you can
+   restyle the whole app by editing the values below.
+   ========================================================================== */
+
+/* ---- DARK THEME (default) ---- */
+:root[data-theme="dark"] {
+  --bg:            #1e1f26;   /* app background */
+  --surface:       #282a36;   /* columns */
+  --surface-2:     #313442;   /* cards, inputs */
+  --surface-3:     #3a3d4d;   /* hover */
+  --text:          #e6e6ef;   /* primary text */
+  --text-muted:    #9aa0b4;   /* secondary text */
+  --border:        #3a3d4d;
+  --accent:        #b8a1eb;   /* pastel purple accent */
+  --accent-text:   #1e1f26;
+
+  /* Pastel severity colors */
+  --sev-low:       #a8e6cf;
+  --sev-medium:    #ffe9a8;
+  --sev-high:      #ffc9a3;
+  --sev-critical:  #ff9aa2;
+
+  --danger:        #ff9aa2;
+  --shadow:        rgba(0, 0, 0, 0.35);
+}
+
+/* ---- LIGHT THEME ---- */
+:root[data-theme="light"] {
+  --bg:            #f6f5fb;
+  --surface:       #ffffff;
+  --surface-2:     #f0eef8;
+  --surface-3:     #e7e4f4;
+  --text:          #2b2b38;
+  --text-muted:    #7a7a90;
+  --border:        #e3e0ee;
+  --accent:        #b8a1eb;
+  --accent-text:   #ffffff;
+
+  --sev-low:       #b7ead6;
+  --sev-medium:    #ffe9b0;
+  --sev-high:      #ffd2b0;
+  --sev-critical:  #ffb3b8;
+
+  --danger:        #e8636f;
+  --shadow:        rgba(120, 110, 160, 0.18);
+}
+
+/* ---- Base ---- */
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.hidden { display: none !important; }
+.muted  { color: var(--text-muted); font-weight: 400; }
+
+/* ---- Top bar ---- */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.app-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: 0.5px; }
+.topbar-actions { display: flex; gap: 8px; }
+
+/* ---- Buttons ---- */
+.btn {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--surface-2);
+  transition: background 0.12s ease;
+}
+.btn:hover { background: var(--surface-3); }
+.btn-ghost { background: transparent; border-color: var(--border); }
+.btn-primary { background: var(--accent); color: var(--accent-text); border: none; }
+.btn-danger  { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+
+/* ---- Board / columns ---- */
+.board {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  padding: 18px;
+  overflow-x: auto;
+  align-items: flex-start;
+}
+
+.column {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  width: 280px;
+  min-width: 280px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.column.drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
+
+.column-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  gap: 6px;
+}
+.column-title {
+  font-weight: 600;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: 14px;
+  width: 100%;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.column-title:focus { background: var(--surface-2); outline: none; }
+.column-count { color: var(--text-muted); font-size: 12px; }
+.column-menu { display: flex; gap: 2px; }
+
+.cards {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 12px;
+}
+
+.add-card {
+  margin: 4px 10px 12px;
+  padding: 8px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--text-muted);
+  text-align: center;
+  cursor: pointer;
+  font-size: 13px;
+}
+.add-card:hover { background: var(--surface-2); color: var(--text); }
+
+/* ---- Card ---- */
+.card {
+  position: relative;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px 10px 14px;
+  cursor: pointer;
+  box-shadow: 0 1px 2px var(--shadow);
+  overflow: hidden;
+}
+.card:hover { background: var(--surface-3); }
+.card.dragging { opacity: 0.5; }
+
+/* Left color stripe = severity */
+.card::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 4px;
+  background: var(--card-sev, var(--sev-low));
+}
+.card-title { font-weight: 500; margin-bottom: 6px; word-break: break-word; }
+
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+}
+.sev-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--card-sev); }
+
+/* ---- Modal ---- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.modal {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  width: 460px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: 16px 18px;
+  box-shadow: 0 12px 40px var(--shadow);
+}
+.modal-header { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
+.card-title-input {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+}
+
+.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.field-row { display: flex; gap: 12px; }
+.field-row .field { flex: 1; }
+.field-label { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+
+.input {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+  width: 100%;
+}
+.input:focus { outline: 1px solid var(--accent); }
+.notes { resize: vertical; min-height: 80px; }
+
+/* ---- Subtasks ---- */
+.subtask-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.subtask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.subtask input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+.subtask-text { flex: 1; word-break: break-word; }
+.subtask-text.done { text-decoration: line-through; color: var(--text-muted); }
+.subtask-del { border: none; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 14px; }
+.subtask-del:hover { color: var(--danger); }
+
+.modal-footer { display: flex; justify-content: space-between; margin-top: 6px; }
+
+/* ---- Scrollbars (slim, unobtrusive) ---- */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 8px; }
+::-webkit-scrollbar-track { background: transparent; }

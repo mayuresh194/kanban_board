@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kanban Board</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <!-- ===================== Top bar ===================== -->
+  <header class="topbar">
+    <h1 class="app-title">Kanban</h1>
+    <div class="topbar-actions">
+      <button id="add-column-btn" class="btn btn-ghost" title="Add a column">+ Column</button>
+      <button id="theme-btn" class="btn btn-ghost" title="Toggle light / dark">🌙</button>
+    </div>
+  </header>
+
+  <!-- ===================== Board ===================== -->
+  <!-- Columns are injected here by app.js -->
+  <main id="board" class="board"></main>
+
+  <!-- ===================== Card editor modal ===================== -->
+  <!-- Hidden by default; shown when a card is opened. -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <input id="card-title" class="card-title-input" placeholder="Card title" />
+        <button id="modal-close" class="btn btn-ghost" title="Close">✕</button>
+      </div>
+
+      <!-- Severity + date row -->
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">Severity</span>
+          <select id="card-severity" class="input">
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="critical">Critical</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">Date</span>
+          <input id="card-date" type="date" class="input" />
+        </label>
+      </div>
+
+      <!-- Subtasks -->
+      <div class="field">
+        <span class="field-label">Subtasks <span id="subtask-count" class="muted"></span></span>
+        <ul id="subtask-list" class="subtask-list"></ul>
+        <div class="subtask-add">
+          <input id="subtask-input" class="input" placeholder="Add a subtask and press Enter" />
+        </div>
+      </div>
+
+      <!-- Notes -->
+      <label class="field">
+        <span class="field-label">Notes</span>
+        <textarea id="card-notes" class="input notes" rows="5" placeholder="Anything you want to remember about this card…"></textarea>
+      </label>
+
+      <div class="modal-footer">
+        <button id="card-delete" class="btn btn-danger">Delete card</button>
+        <button id="card-save" class="btn btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

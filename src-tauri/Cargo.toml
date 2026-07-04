@@ -1,0 +1,38 @@
+[package]
+name = "kanban-board"
+version = "0.1.0"
+description = "A minimal local Kanban board"
+edition = "2021"
+rust-version = "1.77"
+
+# ---------------------------------------------------------------------------
+# Build dependency: Tauri's build script wiring (generates context, icons, etc.)
+# ---------------------------------------------------------------------------
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+# ---------------------------------------------------------------------------
+# Runtime dependencies. Kept deliberately tiny:
+#   tauri       - the app shell / IPC bridge to the system WebView (WebView2 on Windows)
+#   serde       - (de)serialization traits
+#   serde_json  - read/write the board.json file
+# ---------------------------------------------------------------------------
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# ---------------------------------------------------------------------------
+# Release profile tuned for a SMALL binary and LOW memory, per project goals.
+#   opt-level = "z" -> optimize aggressively for size
+#   lto            -> link-time optimization strips dead code across crates
+#   codegen-units  -> 1 unit = better optimization (slower compile, smaller output)
+#   panic = abort  -> no unwinding machinery = smaller binary
+#   strip          -> remove debug symbols from the shipped exe
+# ---------------------------------------------------------------------------
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

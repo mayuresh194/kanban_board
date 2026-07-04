@@ -1,0 +1,456 @@
+// ===========================================================================
+// app.js  —  all UI logic for the Kanban board.
+//
+// Mental model:
+//   * `board` is the single source of truth (a plain JS object).
+//   * We RENDER the DOM from `board`. We never read state back out of the DOM.
+//   * Any change mutates `board`, then calls render() + scheduleSave().
+//
+// This "state -> render" pattern is what keeps a vanilla-JS app understandable:
+// there is exactly one place the data lives, and the screen is always a
+// picture of it.
+//
+// Data shape (also created by src-tauri/src/storage.rs default_board):
+//   board = {
+//     version: 1,
+//     theme: "dark" | "light",
+//     columns: [
+//       { id, title, cards: [
+//         { id, title, notes, date, severity, subtasks: [ {id, text, done} ] }
+//       ] }
+//     ]
+//   }
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// STORAGE ADAPTER
+// In the packaged desktop app, window.__TAURI__ exists and we persist through
+// the Rust backend (which writes board.json). When you open index.html in a
+// plain browser for quick UI testing, Tauri is absent, so we fall back to
+// localStorage. Same interface either way: storage.load() / storage.save().
+// ---------------------------------------------------------------------------
+const hasTauri = typeof window.__TAURI__ !== "undefined";
+const invoke = hasTauri ? window.__TAURI__.core.invoke : null;
+
+const storage = {
+  async load() {
+    if (hasTauri) return await invoke("load_board");
+    const raw = localStorage.getItem("kanban-board");
+    return raw ? JSON.parse(raw) : null; // null => caller uses default
+  },
+  async save(board) {
+    if (hasTauri) return await invoke("save_board", { board });
+    localStorage.setItem("kanban-board", JSON.stringify(board));
+  },
+};
+
+// A local default, used only in the browser-testing fallback (the desktop app
+// gets its default from Rust). Keep in sync with storage.rs::default_board.
+function defaultBoard() {
+  return {
+    version: 1,
+    theme: "dark",
+    columns: [
+      { id: "col-todo", title: "To Do", cards: [] },
+      { id: "col-inprogress", title: "In Progress", cards: [] },
+      { id: "col-done", title: "Done", cards: [] },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// APP STATE
+// ---------------------------------------------------------------------------
+let board = defaultBoard();
+let editing = null; // { columnId, cardId } of the card currently open in the modal
+
+// Small helper: unique-ish id without any dependency.
+const uid = (p) => p + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+// Debounced save: many quick edits collapse into one disk write. This is both
+// a performance and a memory nicety (we're not serializing on every keystroke).
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => storage.save(board).catch((e) => console.error("save failed:", e)), 400);
+}
+
+// ---------------------------------------------------------------------------
+// LOOKUP HELPERS
+// ---------------------------------------------------------------------------
+const findColumn = (id) => board.columns.find((c) => c.id === id);
+function findCard(columnId, cardId) {
+  const col = findColumn(columnId);
+  return col ? col.cards.find((c) => c.id === cardId) : null;
+}
+
+// ===========================================================================
+// RENDERING
+// Rebuild the board DOM from `board`. Simple and cheap for a personal-scale
+// board; if you ever have thousands of cards, this is the first place to
+// optimize (e.g. only re-render the affected column).
+// ===========================================================================
+const boardEl = document.getElementById("board");
+
+function render() {
+  document.documentElement.setAttribute("data-theme", board.theme);
+  document.getElementById("theme-btn").textContent = board.theme === "dark" ? "🌙" : "☀️";
+
+  boardEl.innerHTML = "";
+  for (const column of board.columns) {
+    boardEl.appendChild(renderColumn(column));
+  }
+}
+
+function renderColumn(column) {
+  const el = document.createElement("section");
+  el.className = "column";
+  el.dataset.columnId = column.id;
+
+  // --- header: editable title, count, delete ---
+  const header = document.createElement("div");
+  header.className = "column-header";
+
+  const title = document.createElement("input");
+  title.className = "column-title";
+  title.value = column.title;
+  title.addEventListener("change", () => {
+    column.title = title.value.trim() || "Untitled";
+    title.value = column.title; // keep the input in sync if it was blanked
+    scheduleSave();
+  });
+
+  const right = document.createElement("div");
+  right.className = "column-menu";
+  const count = document.createElement("span");
+  count.className = "column-count";
+  count.textContent = column.cards.length;
+  const del = document.createElement("button");
+  del.className = "btn btn-ghost";
+  del.textContent = "✕";
+  del.title = "Delete column";
+  del.addEventListener("click", () => deleteColumn(column.id));
+  right.append(count, del);
+
+  header.append(title, right);
+  el.appendChild(header);
+
+  // --- cards container (also the drop target) ---
+  const cards = document.createElement("div");
+  cards.className = "cards";
+  cards.dataset.columnId = column.id;
+  for (const card of column.cards) cards.appendChild(renderCard(column.id, card));
+
+  // Drag-and-drop: allow dropping cards into this column.
+  cards.addEventListener("dragover", (e) => {
+    e.preventDefault(); // required to allow a drop
+    el.classList.add("drag-over");
+  });
+  // Only clear the highlight when the pointer truly leaves the column, not when
+  // it merely crosses onto a child card (dragleave also fires on child entry).
+  cards.addEventListener("dragleave", (e) => {
+    if (!cards.contains(e.relatedTarget)) el.classList.remove("drag-over");
+  });
+  cards.addEventListener("drop", (e) => {
+    e.preventDefault();
+    el.classList.remove("drag-over");
+    handleDrop(column.id, e);
+  });
+
+  el.appendChild(cards);
+
+  // --- add-card button ---
+  const add = document.createElement("div");
+  add.className = "add-card";
+  add.textContent = "+ Add a card";
+  add.addEventListener("click", () => addCard(column.id));
+  el.appendChild(add);
+
+  return el;
+}
+
+// Severity -> the CSS variable name holding its pastel color.
+const SEV_VAR = {
+  low: "var(--sev-low)",
+  medium: "var(--sev-medium)",
+  high: "var(--sev-high)",
+  critical: "var(--sev-critical)",
+};
+
+function renderCard(columnId, card) {
+  const el = document.createElement("article");
+  el.className = "card";
+  el.draggable = true;
+  el.dataset.cardId = card.id;
+  el.dataset.columnId = columnId;
+  // The stripe + dot read this custom property (see app.css .card::before).
+  el.style.setProperty("--card-sev", SEV_VAR[card.severity] || SEV_VAR.low);
+
+  const title = document.createElement("div");
+  title.className = "card-title";
+  title.textContent = card.title || "Untitled";
+  el.appendChild(title);
+
+  // Meta row: severity dot, date, subtask progress, notes indicator.
+  const meta = document.createElement("div");
+  meta.className = "card-meta";
+
+  const sev = document.createElement("span");
+  sev.className = "badge";
+  sev.innerHTML = `<span class="sev-dot"></span>${card.severity}`;
+  meta.appendChild(sev);
+
+  if (card.date) {
+    const d = document.createElement("span");
+    d.className = "badge";
+    d.textContent = "📅 " + card.date;
+    meta.appendChild(d);
+  }
+
+  if (card.subtasks && card.subtasks.length) {
+    const done = card.subtasks.filter((s) => s.done).length;
+    const st = document.createElement("span");
+    st.className = "badge";
+    st.textContent = `☑ ${done}/${card.subtasks.length}`;
+    meta.appendChild(st);
+  }
+
+  if (card.notes && card.notes.trim()) {
+    const n = document.createElement("span");
+    n.className = "badge";
+    n.textContent = "📝";
+    n.title = "Has notes";
+    meta.appendChild(n);
+  }
+
+  el.appendChild(meta);
+
+  // Click opens the editor; drag events power move-between-columns.
+  el.addEventListener("click", () => openCard(columnId, card.id));
+  el.addEventListener("dragstart", (e) => {
+    el.classList.add("dragging");
+    e.dataTransfer.setData("text/plain", JSON.stringify({ columnId, cardId: card.id }));
+    e.dataTransfer.effectAllowed = "move";
+  });
+  el.addEventListener("dragend", () => el.classList.remove("dragging"));
+
+  return el;
+}
+
+// ===========================================================================
+// DRAG & DROP
+// Moves a card from its source column into the target column, inserted at the
+// position of whichever card it was dropped nearest (above/below).
+// ===========================================================================
+function handleDrop(targetColumnId, event) {
+  let payload;
+  try {
+    payload = JSON.parse(event.dataTransfer.getData("text/plain"));
+  } catch {
+    return;
+  }
+  const { columnId: fromColId, cardId } = payload;
+
+  const fromCol = findColumn(fromColId);
+  const toCol = findColumn(targetColumnId);
+  if (!fromCol || !toCol) return;
+
+  const idx = fromCol.cards.findIndex((c) => c.id === cardId);
+  if (idx === -1) return;
+
+  // Compute the insertion point FIRST. dropIndex reads the DOM, which still
+  // shows every card; the dragged one is excluded via :not(.dragging), so the
+  // result is already relative to the post-removal array. Doing this before we
+  // mutate the model means a failure here can never lose the card.
+  const insertAt = dropIndex(targetColumnId, event.clientY);
+
+  const [moved] = fromCol.cards.splice(idx, 1); // remove from source
+  toCol.cards.splice(insertAt, 0, moved); // insert into target
+
+  render();
+  scheduleSave();
+}
+
+// Return the index within the target column's cards where the drop should go.
+function dropIndex(columnId, y) {
+  const container = boardEl.querySelector(`.cards[data-column-id="${columnId}"]`);
+  if (!container) return 0; // column gone (e.g. mid re-render) -> insert at top
+  const cards = [...container.querySelectorAll(".card:not(.dragging)")];
+  for (let i = 0; i < cards.length; i++) {
+    const box = cards[i].getBoundingClientRect();
+    if (y < box.top + box.height / 2) return i; // dropped above this card
+  }
+  return cards.length; // dropped at the end
+}
+
+// ===========================================================================
+// COLUMN ACTIONS
+// ===========================================================================
+function addColumn() {
+  board.columns.push({ id: uid("col"), title: "New Column", cards: [] });
+  render();
+  scheduleSave();
+}
+
+function deleteColumn(id) {
+  const col = findColumn(id);
+  if (!col) return;
+  if (col.cards.length && !confirm(`Delete "${col.title}" and its ${col.cards.length} card(s)?`)) return;
+  board.columns = board.columns.filter((c) => c.id !== id);
+  render();
+  scheduleSave();
+}
+
+// ===========================================================================
+// CARD ACTIONS
+// ===========================================================================
+function addCard(columnId) {
+  const col = findColumn(columnId);
+  if (!col) return;
+  const card = { id: uid("card"), title: "New card", notes: "", date: "", severity: "low", subtasks: [] };
+  col.cards.push(card);
+  render();
+  scheduleSave();
+  openCard(columnId, card.id); // jump straight into editing
+}
+
+function deleteCurrentCard() {
+  if (!editing) return;
+  const col = findColumn(editing.columnId);
+  if (col) col.cards = col.cards.filter((c) => c.id !== editing.cardId);
+  closeModal();
+  render();
+  scheduleSave();
+}
+
+// ===========================================================================
+// CARD MODAL (editor)
+// The modal edits the live card object directly and re-renders as you go.
+// ===========================================================================
+const modal = {
+  backdrop: document.getElementById("modal-backdrop"),
+  title: document.getElementById("card-title"),
+  severity: document.getElementById("card-severity"),
+  date: document.getElementById("card-date"),
+  notes: document.getElementById("card-notes"),
+  subtaskList: document.getElementById("subtask-list"),
+  subtaskInput: document.getElementById("subtask-input"),
+  subtaskCount: document.getElementById("subtask-count"),
+};
+
+function openCard(columnId, cardId) {
+  const card = findCard(columnId, cardId);
+  if (!card) return;
+  editing = { columnId, cardId };
+
+  modal.title.value = card.title;
+  modal.severity.value = card.severity;
+  modal.date.value = card.date || "";
+  modal.notes.value = card.notes || "";
+  renderSubtasks(card);
+
+  modal.backdrop.classList.remove("hidden");
+  modal.title.focus();
+}
+
+function currentCard() {
+  return editing ? findCard(editing.columnId, editing.cardId) : null;
+}
+
+function renderSubtasks(card) {
+  modal.subtaskList.innerHTML = "";
+  const done = card.subtasks.filter((s) => s.done).length;
+  modal.subtaskCount.textContent = card.subtasks.length ? `(${done}/${card.subtasks.length})` : "";
+
+  for (const sub of card.subtasks) {
+    const li = document.createElement("li");
+    li.className = "subtask";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = sub.done;
+    cb.addEventListener("change", () => {
+      sub.done = cb.checked;
+      renderSubtasks(card);
+      scheduleSave();
+    });
+
+    const text = document.createElement("span");
+    text.className = "subtask-text" + (sub.done ? " done" : "");
+    text.textContent = sub.text;
+
+    const del = document.createElement("button");
+    del.className = "subtask-del";
+    del.textContent = "✕";
+    del.addEventListener("click", () => {
+      card.subtasks = card.subtasks.filter((s) => s.id !== sub.id);
+      renderSubtasks(card);
+      scheduleSave();
+    });
+
+    li.append(cb, text, del);
+    modal.subtaskList.appendChild(li);
+  }
+}
+
+function closeModal() {
+  modal.backdrop.classList.add("hidden");
+  editing = null;
+  render(); // reflect edits back onto the board cards
+}
+
+// ---------------------------------------------------------------------------
+// WIRE UP EVENTS (once, at startup)
+// ---------------------------------------------------------------------------
+function bindEvents() {
+  document.getElementById("add-column-btn").addEventListener("click", addColumn);
+
+  document.getElementById("theme-btn").addEventListener("click", () => {
+    board.theme = board.theme === "dark" ? "light" : "dark";
+    render();
+    scheduleSave();
+  });
+
+  // Modal: live-edit fields write straight to the card object.
+  modal.title.addEventListener("input", () => { const c = currentCard(); if (c) { c.title = modal.title.value; scheduleSave(); } });
+  modal.severity.addEventListener("change", () => { const c = currentCard(); if (c) { c.severity = modal.severity.value; scheduleSave(); } });
+  modal.date.addEventListener("change", () => { const c = currentCard(); if (c) { c.date = modal.date.value; scheduleSave(); } });
+  modal.notes.addEventListener("input", () => { const c = currentCard(); if (c) { c.notes = modal.notes.value; scheduleSave(); } });
+
+  // Add a subtask on Enter.
+  modal.subtaskInput.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const text = modal.subtaskInput.value.trim();
+    const c = currentCard();
+    if (!text || !c) return;
+    c.subtasks.push({ id: uid("sub"), text, done: false });
+    modal.subtaskInput.value = "";
+    renderSubtasks(c);
+    scheduleSave();
+  });
+
+  document.getElementById("card-save").addEventListener("click", closeModal);
+  document.getElementById("modal-close").addEventListener("click", closeModal);
+  document.getElementById("card-delete").addEventListener("click", deleteCurrentCard);
+
+  // Click the dark backdrop (but not the modal itself) to close.
+  modal.backdrop.addEventListener("click", (e) => { if (e.target === modal.backdrop) closeModal(); });
+  // Esc closes the modal.
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !modal.backdrop.classList.contains("hidden")) closeModal(); });
+}
+
+// ---------------------------------------------------------------------------
+// BOOT
+// ---------------------------------------------------------------------------
+async function init() {
+  try {
+    const loaded = await storage.load();
+    if (loaded && loaded.columns) board = loaded;
+  } catch (e) {
+    console.error("could not load board, starting fresh:", e);
+  }
+  bindEvents();
+  render();
+}
+
+init();

@@ -1,0 +1,14 @@
+# Node
+node_modules/
+
+# Rust / Tauri build output
+src-tauri/target/
+src-tauri/gen/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Local board data (should never be committed)
+board.json
+*.json.tmp

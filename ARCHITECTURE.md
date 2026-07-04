@@ -114,7 +114,8 @@ leaves the previous good file intact.
 | App state                     | `board` in `src/app.js`                  |
 | Draw the board                | `render()`, `renderColumn()`, `renderCard()` |
 | Card editor                   | `openCard()`, `renderSubtasks()`, `closeModal()` in `app.js` |
-| Drag & drop                   | `handleDrop()`, `dropIndex()` in `app.js`|
+| Drag & drop (cards)           | `handleDrop()`, `dropIndex()` in `app.js`|
+| Drag & drop (reorder columns) | `handleColumnDrop()`, `columnDropIndex()` in `app.js` |
 | Save/load bridge (JS side)    | `storage` object in `app.js`             |
 | Save/load (Rust side)         | `src-tauri/src/storage.rs`               |
 | Commands exposed to JS        | `src-tauri/src/main.rs`                  |

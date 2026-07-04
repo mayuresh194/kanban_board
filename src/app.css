@@ -123,6 +123,7 @@ body {
   flex-direction: column;
 }
 .column.drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.column.dragging { opacity: 0.5; }
 
 .column-header {
   display: flex;
@@ -131,6 +132,18 @@ body {
   padding: 10px 12px;
   gap: 6px;
 }
+
+/* Drag handle for reordering columns. */
+.col-grip {
+  cursor: grab;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 2px;
+  user-select: none;
+}
+.col-grip:hover { color: var(--text); }
+.col-grip:active { cursor: grabbing; }
 .column-title {
   font-weight: 600;
   background: transparent;

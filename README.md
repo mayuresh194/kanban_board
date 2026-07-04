@@ -22,8 +22,9 @@ Each card supports:
 - **Severity color code** — Low / Medium / High / Critical, shown as a pastel
   stripe and dot.
 
-Board-level: multiple columns (add, rename, delete), drag-and-drop cards between
-and within columns, light/dark mode with a pastel palette.
+Board-level: multiple columns (add, rename, delete), **reorder columns** by
+dragging their ⠿ handle, drag-and-drop cards between and within columns,
+light/dark mode with a pastel palette.
 
 ## Project layout
 

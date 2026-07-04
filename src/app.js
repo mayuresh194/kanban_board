@@ -64,6 +64,12 @@ function defaultBoard() {
 let board = defaultBoard();
 let editing = null; // { columnId, cardId } of the card currently open in the modal
 
+// What's currently being dragged. Set on dragstart, cleared on dragend. Card
+// and column drags share the board, so handlers check `dragState.type` to know
+// which kind of drop they're looking at.
+//   { type: "card",   columnId, cardId }  |  { type: "column", columnId }
+let dragState = null;
+
 // Small helper: unique-ish id without any dependency.
 const uid = (p) => p + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -107,9 +113,27 @@ function renderColumn(column) {
   el.className = "column";
   el.dataset.columnId = column.id;
 
-  // --- header: editable title, count, delete ---
+  // --- header: drag grip, editable title, count, delete ---
   const header = document.createElement("div");
   header.className = "column-header";
+
+  // A dedicated drag handle. Only the grip starts a column drag, so it never
+  // clashes with editing the title or dragging cards inside the column.
+  const grip = document.createElement("span");
+  grip.className = "col-grip";
+  grip.textContent = "⠿";
+  grip.title = "Drag to reorder column";
+  grip.draggable = true;
+  grip.addEventListener("dragstart", (e) => {
+    dragState = { type: "column", columnId: column.id };
+    el.classList.add("dragging");
+    e.dataTransfer.setData("text/plain", column.id); // some browsers need data set to start a drag
+    e.dataTransfer.effectAllowed = "move";
+  });
+  grip.addEventListener("dragend", () => {
+    el.classList.remove("dragging");
+    dragState = null;
+  });
 
   const title = document.createElement("input");
   title.className = "column-title";
@@ -132,7 +156,7 @@ function renderColumn(column) {
   del.addEventListener("click", () => deleteColumn(column.id));
   right.append(count, del);
 
-  header.append(title, right);
+  header.append(grip, title, right);
   el.appendChild(header);
 
   // --- cards container (also the drop target) ---
@@ -141,8 +165,11 @@ function renderColumn(column) {
   cards.dataset.columnId = column.id;
   for (const card of column.cards) cards.appendChild(renderCard(column.id, card));
 
-  // Drag-and-drop: allow dropping cards into this column.
+  // Drag-and-drop: allow dropping CARDS into this column. Column drags are
+  // ignored here (dragState.type !== "card") so they bubble up to the board's
+  // own reorder handler instead.
   cards.addEventListener("dragover", (e) => {
+    if (dragState && dragState.type !== "card") return;
     e.preventDefault(); // required to allow a drop
     el.classList.add("drag-over");
   });
@@ -152,7 +179,9 @@ function renderColumn(column) {
     if (!cards.contains(e.relatedTarget)) el.classList.remove("drag-over");
   });
   cards.addEventListener("drop", (e) => {
+    if (dragState && dragState.type !== "card") return;
     e.preventDefault();
+    e.stopPropagation(); // don't also trigger the board-level column drop
     el.classList.remove("drag-over");
     handleDrop(column.id, e);
   });
@@ -228,11 +257,15 @@ function renderCard(columnId, card) {
   // Click opens the editor; drag events power move-between-columns.
   el.addEventListener("click", () => openCard(columnId, card.id));
   el.addEventListener("dragstart", (e) => {
+    dragState = { type: "card", columnId, cardId: card.id };
     el.classList.add("dragging");
     e.dataTransfer.setData("text/plain", JSON.stringify({ columnId, cardId: card.id }));
     e.dataTransfer.effectAllowed = "move";
   });
-  el.addEventListener("dragend", () => el.classList.remove("dragging"));
+  el.addEventListener("dragend", () => {
+    el.classList.remove("dragging");
+    dragState = null;
+  });
 
   return el;
 }
@@ -281,6 +314,39 @@ function dropIndex(columnId, y) {
     if (y < box.top + box.height / 2) return i; // dropped above this card
   }
   return cards.length; // dropped at the end
+}
+
+// ===========================================================================
+// COLUMN DRAG & DROP (reordering columns)
+// Columns are laid out left-to-right, so we pick the insertion slot by the X
+// position of the drop, mirroring how cards use the Y position.
+// ===========================================================================
+function handleColumnDrop(clientX) {
+  if (!dragState || dragState.type !== "column") return;
+
+  const from = board.columns.findIndex((c) => c.id === dragState.columnId);
+  if (from === -1) return;
+
+  // Compute the target slot FIRST (before mutating), same safety reasoning as
+  // cards: the dragged column is excluded via :not(.dragging), so the index is
+  // already relative to the post-removal array.
+  const insertAt = columnDropIndex(clientX);
+
+  const [moved] = board.columns.splice(from, 1);
+  board.columns.splice(insertAt, 0, moved);
+
+  render();
+  scheduleSave();
+}
+
+// Index among the columns where a drop at horizontal position `x` should land.
+function columnDropIndex(x) {
+  const cols = [...boardEl.querySelectorAll(".column:not(.dragging)")];
+  for (let i = 0; i < cols.length; i++) {
+    const box = cols[i].getBoundingClientRect();
+    if (x < box.left + box.width / 2) return i; // dropped left of this column
+  }
+  return cols.length; // dropped past the last column
 }
 
 // ===========================================================================
@@ -404,6 +470,17 @@ function closeModal() {
 // ---------------------------------------------------------------------------
 function bindEvents() {
   document.getElementById("add-column-btn").addEventListener("click", addColumn);
+
+  // Board-level handlers for COLUMN reordering. boardEl is stable across
+  // re-renders (render() only replaces its children), so we bind these once.
+  boardEl.addEventListener("dragover", (e) => {
+    if (dragState && dragState.type === "column") e.preventDefault(); // allow the drop
+  });
+  boardEl.addEventListener("drop", (e) => {
+    if (!dragState || dragState.type !== "column") return;
+    e.preventDefault();
+    handleColumnDrop(e.clientX);
+  });
 
   document.getElementById("theme-btn").addEventListener("click", () => {
     board.theme = board.theme === "dark" ? "light" : "dark";

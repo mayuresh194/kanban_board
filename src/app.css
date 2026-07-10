@@ -160,6 +160,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.board-edit,
 .board-del {
   border: none;
   background: transparent;
@@ -170,8 +171,24 @@ body {
   padding: 0 2px;
   opacity: 0; /* revealed on row hover to keep the list clean */
 }
+.board-item:hover .board-edit,
 .board-item:hover .board-del { opacity: 1; }
+.board-edit:hover { color: var(--text); }
 .board-del:hover { color: var(--danger); }
+
+/* Inline rename input, replacing the name span while editing. */
+.board-rename {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 4px 6px;
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+}
+.board-rename:focus { outline: none; }
 
 /* ---- Board / columns ---- */
 .board {

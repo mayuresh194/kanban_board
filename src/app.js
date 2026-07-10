@@ -440,7 +440,24 @@ function renderSidebar() {
     const name = document.createElement("span");
     name.className = "board-name";
     name.textContent = b.name;
+    name.title = "Double-click to rename";
+    // Double-click the name to rename in place (works on the active row; on
+    // another row the first click just switches to it first).
+    name.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      startRename(b, item, name);
+    });
     item.appendChild(name);
+
+    const rename = document.createElement("button");
+    rename.className = "board-edit";
+    rename.textContent = "✎";
+    rename.title = "Rename board";
+    rename.addEventListener("click", (e) => {
+      e.stopPropagation(); // don't switch board; just start editing
+      startRename(b, item, name);
+    });
+    item.appendChild(rename);
 
     const del = document.createElement("button");
     del.className = "board-del";
@@ -457,6 +474,39 @@ function renderSidebar() {
 
     boardListEl.appendChild(item);
   }
+}
+
+// Swap a board's name span for a text input, committing on Enter/blur and
+// cancelling on Escape. A re-render restores the normal row afterward.
+function startRename(b, item, nameSpan) {
+  const input = document.createElement("input");
+  input.className = "board-rename";
+  input.value = b.name;
+
+  let done = false;
+  const finish = (save) => {
+    if (done) return; // guard against blur firing after Enter/Escape
+    done = true;
+    if (save) {
+      const v = input.value.trim();
+      if (v && v !== b.name) {
+        b.name = v;
+        scheduleSave();
+      }
+    }
+    render(); // redraw the sidebar (restores the span with the new name)
+  };
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("click", (e) => e.stopPropagation()); // don't switch board while editing
+
+  item.replaceChild(input, nameSpan);
+  input.focus();
+  input.select();
 }
 
 function setActiveBoard(id) {

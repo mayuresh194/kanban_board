@@ -92,6 +92,30 @@ straight to a temp file rather than duplicating the board in memory.
 `board.json`. A rename is atomic on every major OS, so an interrupted save
 leaves the previous good file intact.
 
+## Gotcha: drag-and-drop needs `dragDropEnabled: false`
+
+The card and column drag-and-drop uses standard HTML5 drag events
+(`dragstart` / `dragover` / `drop`). These work in a plain browser but will
+**silently fail in the packaged desktop app** unless Tauri's own native
+drag-and-drop handler is turned off.
+
+By default Tauri v2 wraps each window with an OS-level drag handler (for file
+drops onto the window). On Windows/WebView2 that native handler sits in front of
+the webview and swallows the OS drag events, so they never reach the DOM and our
+listeners never fire. The symptom is telling: drag works when you open
+`index.html` in Chrome, but does nothing in the built app.
+
+The fix lives in `src-tauri/tauri.conf.json`, on the `main` window:
+
+```jsonc
+"dragDropEnabled": false   // let the webview's HTML5 DnD receive events
+```
+
+(In Tauri v1 this property was named `fileDropEnabled`.) The trade-off: we lose
+native file-drop *onto the window*, which this app doesn't use. If you ever add
+that feature, you'll need to re-enable this and handle drops through Tauri's
+event API instead of HTML5 DnD.
+
 ## Request/response walkthrough
 
 **Startup**

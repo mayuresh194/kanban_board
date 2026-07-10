@@ -106,6 +106,17 @@ function render() {
   for (const column of board.columns) {
     boardEl.appendChild(renderColumn(column));
   }
+
+  // The "add column" affordance now lives at the END of the board, immediately
+  // after the last column, rather than in the top bar. It's a normal child of
+  // boardEl; column-drop logic ignores it (it isn't a .column), so reordering
+  // still lands cards/columns correctly around it.
+  const addCol = document.createElement("button");
+  addCol.className = "add-column-tile";
+  addCol.textContent = "+ Add column";
+  addCol.title = "Add a column";
+  addCol.addEventListener("click", addColumn);
+  boardEl.appendChild(addCol);
 }
 
 function renderColumn(column) {
@@ -469,8 +480,6 @@ function closeModal() {
 // WIRE UP EVENTS (once, at startup)
 // ---------------------------------------------------------------------------
 function bindEvents() {
-  document.getElementById("add-column-btn").addEventListener("click", addColumn);
-
   // Board-level handlers for COLUMN reordering. boardEl is stable across
   // re-renders (render() only replaces its children), so we bind these once.
   boardEl.addEventListener("dragover", (e) => {

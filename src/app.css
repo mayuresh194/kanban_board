@@ -125,6 +125,23 @@ body {
 .column.drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .column.dragging { opacity: 0.5; }
 
+/* "Add column" tile, sitting just after the last column. */
+.add-column-tile {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  min-width: 200px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  font-family: inherit;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.add-column-tile:hover { background: var(--surface); color: var(--text); }
+
 .column-header {
   display: flex;
   align-items: center;

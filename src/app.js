@@ -2,24 +2,34 @@
 // app.js  —  all UI logic for the Kanban board.
 //
 // Mental model:
-//   * `board` is the single source of truth (a plain JS object).
-//   * We RENDER the DOM from `board`. We never read state back out of the DOM.
-//   * Any change mutates `board`, then calls render() + scheduleSave().
+//   * `state` is the single source of truth (a plain JS object) — the whole
+//     persisted app: the theme, every board, and which board is active.
+//   * `board` is a convenience pointer to the ACTIVE board inside `state`. All
+//     the column/card code works against `board.columns`, so switching boards
+//     is just repointing `board` and re-rendering.
+//   * We RENDER the DOM from `state`/`board`. We never read state back out of
+//     the DOM. Any change mutates the model, then calls render() + scheduleSave().
 //
 // This "state -> render" pattern is what keeps a vanilla-JS app understandable:
 // there is exactly one place the data lives, and the screen is always a
 // picture of it.
 //
 // Data shape (also created by src-tauri/src/storage.rs default_board):
-//   board = {
-//     version: 1,
-//     theme: "dark" | "light",
-//     columns: [
-//       { id, title, cards: [
-//         { id, title, notes, date, severity, subtasks: [ {id, text, done} ] }
+//   state = {
+//     version: 2,
+//     theme: "dark" | "light",       // app-wide, not per board
+//     activeBoardId: "board-...",
+//     boards: [
+//       { id, name, columns: [
+//         { id, title, cards: [
+//           { id, title, notes, date, severity, subtasks: [ {id, text, done} ] }
+//         ] }
 //       ] }
 //     ]
 //   }
+//
+// v1 note: older saves were a single board ({ version:1, theme, columns }).
+// migrate() below transparently upgrades them to the multi-board shape.
 // ===========================================================================
 
 // ---------------------------------------------------------------------------
@@ -44,25 +54,74 @@ const storage = {
   },
 };
 
+// The three starter columns every fresh board begins with.
+function starterColumns() {
+  return [
+    { id: uid("col"), title: "To Do", cards: [] },
+    { id: uid("col"), title: "In Progress", cards: [] },
+    { id: uid("col"), title: "Done", cards: [] },
+  ];
+}
+
+// A blank named board.
+function newBoard(name) {
+  return { id: uid("board"), name: name || "Untitled board", columns: starterColumns() };
+}
+
 // A local default, used only in the browser-testing fallback (the desktop app
 // gets its default from Rust). Keep in sync with storage.rs::default_board.
-function defaultBoard() {
-  return {
-    version: 1,
-    theme: "dark",
+function defaultState() {
+  const first = {
+    id: "board-default",
+    name: "My Board",
     columns: [
       { id: "col-todo", title: "To Do", cards: [] },
       { id: "col-inprogress", title: "In Progress", cards: [] },
       { id: "col-done", title: "Done", cards: [] },
     ],
   };
+  return { version: 2, theme: "dark", activeBoardId: first.id, boards: [first] };
+}
+
+// Bring any older/partial saved shape up to the current multi-board model, so
+// existing users keep their data. Pure function: takes loaded JSON, returns a
+// valid v2 state.
+function migrate(loaded) {
+  if (!loaded || typeof loaded !== "object") return defaultState();
+
+  // v1: a single board lived at the top level ({ version:1, theme, columns }).
+  // Wrap those columns into one board named "My Board".
+  if (Array.isArray(loaded.columns)) {
+    const first = { id: "board-default", name: "My Board", columns: loaded.columns };
+    return { version: 2, theme: loaded.theme || "dark", activeBoardId: first.id, boards: [first] };
+  }
+
+  // Already multi-board: just backfill any missing top-level fields.
+  if (Array.isArray(loaded.boards) && loaded.boards.length) {
+    loaded.version = 2;
+    loaded.theme = loaded.theme || "dark";
+    if (!loaded.activeBoardId || !loaded.boards.some((b) => b.id === loaded.activeBoardId)) {
+      loaded.activeBoardId = loaded.boards[0].id;
+    }
+    return loaded;
+  }
+
+  return defaultState();
 }
 
 // ---------------------------------------------------------------------------
 // APP STATE
+// `state` is the persisted root; `board` points at the active board within it.
 // ---------------------------------------------------------------------------
-let board = defaultBoard();
+let state = defaultState();
+let board = state.boards[0]; // repointed by activeBoard()/render() as boards change
 let editing = null; // { columnId, cardId } of the card currently open in the modal
+
+// The active board object, resolved from state.activeBoardId (falls back to the
+// first board if the id is stale).
+function activeBoard() {
+  return state.boards.find((b) => b.id === state.activeBoardId) || state.boards[0];
+}
 
 // What's currently being dragged. Set on dragstart, cleared on dragend. Card
 // and column drags share the board, so handlers check `dragState.type` to know
@@ -78,7 +137,7 @@ const uid = (p) => p + "-" + Date.now().toString(36) + Math.random().toString(36
 let saveTimer = null;
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => storage.save(board).catch((e) => console.error("save failed:", e)), 400);
+  saveTimer = setTimeout(() => storage.save(state).catch((e) => console.error("save failed:", e)), 400);
 }
 
 // ---------------------------------------------------------------------------
@@ -97,10 +156,16 @@ function findCard(columnId, cardId) {
 // optimize (e.g. only re-render the affected column).
 // ===========================================================================
 const boardEl = document.getElementById("board");
+const boardListEl = document.getElementById("board-list");
 
 function render() {
-  document.documentElement.setAttribute("data-theme", board.theme);
-  document.getElementById("theme-btn").textContent = board.theme === "dark" ? "🌙" : "☀️";
+  // Keep `board` in sync with whichever board is active before drawing.
+  board = activeBoard();
+
+  document.documentElement.setAttribute("data-theme", state.theme);
+  document.getElementById("theme-btn").textContent = state.theme === "dark" ? "🌙" : "☀️";
+
+  renderSidebar();
 
   boardEl.innerHTML = "";
   for (const column of board.columns) {
@@ -361,6 +426,71 @@ function columnDropIndex(x) {
 }
 
 // ===========================================================================
+// BOARDS (sidebar explorer + create / switch / delete)
+// ===========================================================================
+
+// Draw the left sidebar list from state.boards, highlighting the active one.
+function renderSidebar() {
+  boardListEl.innerHTML = "";
+  for (const b of state.boards) {
+    const item = document.createElement("div");
+    item.className = "board-item" + (b.id === state.activeBoardId ? " active" : "");
+    item.dataset.boardId = b.id;
+
+    const name = document.createElement("span");
+    name.className = "board-name";
+    name.textContent = b.name;
+    item.appendChild(name);
+
+    const del = document.createElement("button");
+    del.className = "board-del";
+    del.textContent = "✕";
+    del.title = "Delete board";
+    del.addEventListener("click", (e) => {
+      e.stopPropagation(); // don't also trigger the row's "switch" click
+      deleteBoard(b.id);
+    });
+    item.appendChild(del);
+
+    // Clicking anywhere on the row switches to that board.
+    item.addEventListener("click", () => setActiveBoard(b.id));
+
+    boardListEl.appendChild(item);
+  }
+}
+
+function setActiveBoard(id) {
+  if (id === state.activeBoardId) return;
+  state.activeBoardId = id;
+  board = activeBoard();
+  render();
+  scheduleSave();
+}
+
+function addBoard() {
+  const b = newBoard("New board");
+  state.boards.push(b);
+  setActiveBoard(b.id); // switches to it, renders, and saves
+}
+
+function deleteBoard(id) {
+  const b = state.boards.find((x) => x.id === id);
+  if (!b) return;
+  if (state.boards.length === 1) {
+    alert("You can't delete the last board — an app always needs one board.");
+    return;
+  }
+  const cardCount = b.columns.reduce((n, c) => n + c.cards.length, 0);
+  if (cardCount && !confirm(`Delete "${b.name}" and its ${cardCount} card(s)?`)) return;
+
+  state.boards = state.boards.filter((x) => x.id !== id);
+  if (state.activeBoardId === id) state.activeBoardId = state.boards[0].id;
+  board = activeBoard();
+  render();
+  scheduleSave();
+}
+
+// ===========================================================================
 // COLUMN ACTIONS
 // ===========================================================================
 function addColumn() {
@@ -491,8 +621,10 @@ function bindEvents() {
     handleColumnDrop(e.clientX);
   });
 
+  document.getElementById("add-board-btn").addEventListener("click", addBoard);
+
   document.getElementById("theme-btn").addEventListener("click", () => {
-    board.theme = board.theme === "dark" ? "light" : "dark";
+    state.theme = state.theme === "dark" ? "light" : "dark";
     render();
     scheduleSave();
   });
@@ -531,10 +663,11 @@ function bindEvents() {
 async function init() {
   try {
     const loaded = await storage.load();
-    if (loaded && loaded.columns) board = loaded;
+    if (loaded) state = migrate(loaded); // upgrades v1 single-board saves too
   } catch (e) {
     console.error("could not load board, starting fresh:", e);
   }
+  board = activeBoard();
   bindEvents();
   render();
 }

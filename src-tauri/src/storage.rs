@@ -85,17 +85,27 @@ pub fn save(app: &AppHandle, board: &serde_json::Value) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
-// The starter board shown on first launch. Three classic columns, no cards.
-// The shape here MUST match what src/app.js expects.
+// The starter state shown on first launch: one board ("My Board") with three
+// classic columns and no cards. The shape here MUST match what src/app.js
+// expects (see the data-shape comment at the top of app.js). Older single-board
+// save files are upgraded on load by app.js::migrate, so the backend only ever
+// needs to emit the current shape.
 // ---------------------------------------------------------------------------
 fn default_board() -> serde_json::Value {
     serde_json::json!({
-        "version": 1,
+        "version": 2,
         "theme": "dark",
-        "columns": [
-            { "id": "col-todo",        "title": "To Do",       "cards": [] },
-            { "id": "col-inprogress",  "title": "In Progress", "cards": [] },
-            { "id": "col-done",        "title": "Done",        "cards": [] }
+        "activeBoardId": "board-default",
+        "boards": [
+            {
+                "id": "board-default",
+                "name": "My Board",
+                "columns": [
+                    { "id": "col-todo",        "title": "To Do",       "cards": [] },
+                    { "id": "col-inprogress",  "title": "In Progress", "cards": [] },
+                    { "id": "col-done",        "title": "Done",        "cards": [] }
+                ]
+            }
         ]
     })
 }

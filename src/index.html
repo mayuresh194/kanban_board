@@ -15,9 +15,20 @@
     </div>
   </header>
 
-  <!-- ===================== Board ===================== -->
-  <!-- Columns are injected here by app.js -->
-  <main id="board" class="board"></main>
+  <!-- ===================== Workspace: sidebar + board ===================== -->
+  <div class="workspace">
+    <!-- Sidebar / explorer: the list of boards (injected by app.js). -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-title">Boards</span>
+        <button id="add-board-btn" class="btn btn-ghost" title="New board">+</button>
+      </div>
+      <div id="board-list" class="board-list"></div>
+    </aside>
+
+    <!-- Columns for the active board are injected here by app.js -->
+    <main id="board" class="board"></main>
+  </div>
 
   <!-- ===================== Card editor modal ===================== -->
   <!-- Hidden by default; shown when a card is opened. -->
